@@ -5,7 +5,10 @@ use crate::deflate::{self, Crc32};
 use crate::error::{Result, config};
 use crate::filter::{FilterStrategy, filter_rows};
 use crate::interlace::gather;
-use crate::types::*;
+use crate::types::{
+    Animation, Background, BlendOp, ColorType, DisposeOp, FrameControl, Image, Metadata, TextKind,
+    Transparency,
+};
 
 /// Encoder settings and the metadata to write.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -37,6 +40,11 @@ impl Default for Encoder {
 
 /// Encodes `image` with the default settings (level 6, adaptive filtering,
 /// not interlaced).
+///
+/// # Errors
+///
+/// [`Error::Config`](crate::Error::Config) if [`Image::validate`] refuses the
+/// image.
 pub fn encode(image: &Image) -> Result<Vec<u8>> {
     Encoder::default().encode(image)
 }
@@ -46,6 +54,10 @@ struct Writer {
 }
 
 impl Writer {
+    #[allow(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "a chunk type is written as a byte string, which is a reference"
+    )]
     fn chunk(&mut self, kind: &[u8; 4], data: &[u8]) {
         self.out
             .extend_from_slice(&(data.len() as u32).to_be_bytes());
@@ -76,6 +88,7 @@ fn keyword(s: &str) -> Result<Vec<u8>> {
 
 impl Encoder {
     /// The default settings with compression level `level`.
+    #[must_use]
     pub fn with_level(level: u8) -> Encoder {
         Encoder {
             compression: deflate::Options {
@@ -87,6 +100,11 @@ impl Encoder {
     }
 
     /// Encodes a still image.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Config`](crate::Error::Config) if [`Image::validate`] refuses
+    /// the image, or the metadata holds something PNG cannot store.
     pub fn encode(&self, image: &Image) -> Result<Vec<u8>> {
         image.validate()?;
         let mut w = self.start(image)?;
@@ -102,6 +120,13 @@ impl Encoder {
     /// shown by decoders that do not animate, sets the canvas size, and is
     /// not part of the animation. Every frame must have the static image's
     /// colour type, bit depth, palette and transparency, and fit the canvas.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Config`](crate::Error::Config) if there are no frames,
+    /// `static_image` is given or missing against the rule above, a frame is
+    /// invalid, differs in format from the static image or does not fit the
+    /// canvas, or the metadata holds something PNG cannot store.
     pub fn encode_animation(
         &self,
         animation: &Animation,
@@ -138,8 +163,8 @@ impl Encoder {
                 )));
             }
             if (img.width, img.height) != (c.width, c.height)
-                || c.x_offset as u64 + c.width as u64 > base.width as u64
-                || c.y_offset as u64 + c.height as u64 > base.height as u64
+                || u64::from(c.x_offset) + u64::from(c.width) > u64::from(base.width)
+                || u64::from(c.y_offset) + u64::from(c.height) > u64::from(base.height)
             {
                 return Err(config(format!(
                     "frame {i} does not fit the canvas or its fcTL"
@@ -246,7 +271,7 @@ impl Encoder {
             image.color_type.code(),
             0,
             0,
-            self.interlaced as u8,
+            u8::from(self.interlaced),
         ]);
         w.chunk(b"IHDR", &ihdr);
         let level = self.compression.level;
@@ -259,7 +284,7 @@ impl Encoder {
                     c.color_primaries,
                     c.transfer_function,
                     c.matrix_coefficients,
-                    c.full_range as u8,
+                    u8::from(c.full_range),
                 ],
             );
         }
@@ -346,7 +371,7 @@ impl Encoder {
         if let Some(p) = &m.physical {
             let mut d = p.x.to_be_bytes().to_vec();
             d.extend_from_slice(&p.y.to_be_bytes());
-            d.push(p.metre as u8);
+            d.push(u8::from(p.metre));
             w.chunk(b"pHYs", &d);
         }
         if let Some(e) = &m.exif {
@@ -374,7 +399,7 @@ impl Encoder {
                     b"zTXt"
                 }
                 TextKind::International { compressed } => {
-                    d.extend_from_slice(&[compressed as u8, 0]);
+                    d.extend_from_slice(&[u8::from(compressed), 0]);
                     d.extend_from_slice(t.language.as_bytes());
                     d.push(0);
                     d.extend_from_slice(t.translated_keyword.as_bytes());

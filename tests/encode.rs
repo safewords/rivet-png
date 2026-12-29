@@ -44,7 +44,7 @@ fn image(r: &mut Rng, w: u32, h: u32, ct: ColorType, depth: u8) -> Image {
                 ((i * 7 + y * 3) as u32 * max / (samples * 7 + h as usize * 3).max(1) as u32)
                     .min(max)
             } else {
-                (r.next() % (max as u64 + 1)) as u32
+                (r.next() % (u64::from(max) + 1)) as u32
             };
             match depth {
                 16 => data[y * row + 2 * i..y * row + 2 * i + 2]
@@ -462,7 +462,7 @@ fn apng_round_trips_and_composes() {
         let p = at(1, 1, 1);
         assert_eq!(p[3], 255);
         assert!(
-            (p[0] as i32 - 127).abs() <= 1 && p[1] == 0 && (p[2] as i32 - 128).abs() <= 1,
+            (i32::from(p[0]) - 127).abs() <= 1 && p[1] == 0 && (i32::from(p[2]) - 128).abs() <= 1,
             "{p:?}"
         );
         assert_eq!(at(1, 0, 0), [255, 0, 0, 255]);

@@ -27,11 +27,13 @@ impl Filter {
     ];
 
     /// The filter type byte.
+    #[must_use]
     pub fn code(self) -> u8 {
         self as u8
     }
 
     /// The filter with type byte `code`.
+    #[must_use]
     pub fn from_code(code: u8) -> Option<Filter> {
         Filter::ALL.get(code as usize).copied()
     }
@@ -56,10 +58,10 @@ pub enum FilterStrategy {
 /// The Paeth predictor (PNG §9.4).
 #[inline]
 fn paeth(a: u8, b: u8, c: u8) -> u8 {
-    let p = a as i16 + b as i16 - c as i16;
-    let pa = (p - a as i16).abs();
-    let pb = (p - b as i16).abs();
-    let pc = (p - c as i16).abs();
+    let p = i16::from(a) + i16::from(b) - i16::from(c);
+    let pa = (p - i16::from(a)).abs();
+    let pb = (p - i16::from(b)).abs();
+    let pc = (p - i16::from(c)).abs();
     if pa <= pb && pa <= pc {
         a
     } else if pb <= pc {
@@ -117,7 +119,7 @@ pub(crate) fn unfilter_scalar_from(
                 row[i] = row[i].wrapping_add(prev[i] / 2);
             }
             for i in start.max(head)..n {
-                row[i] = row[i].wrapping_add(((row[i - bpp] as u16 + prev[i] as u16) / 2) as u8);
+                row[i] = row[i].wrapping_add(u8::midpoint(row[i - bpp], prev[i]));
             }
         }
         4 => {
@@ -164,7 +166,7 @@ pub(crate) fn apply(filter: Filter, row: &[u8], prev: &[u8], bpp: usize, out: &m
                 .zip(&row[..n - k])
                 .zip(&prev[k..])
             {
-                *o = x.wrapping_sub(((a as u16 + b as u16) >> 1) as u8);
+                *o = x.wrapping_sub(u8::midpoint(a, b));
             }
         }
         Filter::Paeth => {
@@ -187,7 +189,7 @@ pub(crate) fn apply(filter: Filter, row: &[u8], prev: &[u8], bpp: usize, out: &m
 /// The Paeth predictor without branches (the same choice as [`paeth`]).
 #[inline(always)]
 fn paeth_select(a: u8, b: u8, c: u8) -> u8 {
-    let (a16, b16, c16) = (a as i16, b as i16, c as i16);
+    let (a16, b16, c16) = (i16::from(a), i16::from(b), i16::from(c));
     let pa = (b16 - c16).abs();
     let pb = (a16 - c16).abs();
     let pc = (a16 + b16 - 2 * c16).abs();
@@ -201,9 +203,11 @@ fn cost(bytes: &[u8]) -> u64 {
     bytes
         .chunks(1 << 16)
         .map(|p| {
-            p.iter()
-                .map(|&b| (b as i8).unsigned_abs() as u32)
-                .sum::<u32>() as u64
+            u64::from(
+                p.iter()
+                    .map(|&b| u32::from((b as i8).unsigned_abs()))
+                    .sum::<u32>(),
+            )
         })
         .sum()
 }
@@ -281,7 +285,7 @@ fn filter_range(
             out.extend_from_slice(&best);
         }
     };
-    crate::simd::with_wide_vectors(|| body(out))
+    crate::simd::with_wide_vectors(|| body(out));
 }
 
 /// Rows per task when filtering in parallel: enough to amortise a thread,
@@ -381,7 +385,7 @@ mod tests {
                             Filter::None => 0,
                             Filter::Sub => a,
                             Filter::Up => prev[i],
-                            Filter::Average => ((a as u16 + prev[i] as u16) / 2) as u8,
+                            Filter::Average => u8::midpoint(a, prev[i]),
                             Filter::Paeth => paeth(a, prev[i], c),
                         };
                         assert_eq!(

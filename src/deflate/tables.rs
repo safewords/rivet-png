@@ -29,9 +29,9 @@ pub fn fixed_litlen_lengths() -> [u8; 288] {
     let mut l = [0u8; 288];
     for (i, v) in l.iter_mut().enumerate() {
         *v = match i {
-            0..=143 => 8,
             144..=255 => 9,
             256..=279 => 7,
+            // 0 to 143, and 280 to 287.
             _ => 8,
         };
     }

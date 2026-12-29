@@ -45,7 +45,7 @@ fn binary(n: usize) -> Vec<u8> {
     let mut i = 0u32;
     while out.len() < n {
         out.extend_from_slice(&i.to_le_bytes());
-        out.push(((i as f64 / 20.0).sin() * 100.0 + 128.0) as u8);
+        out.push(((f64::from(i) / 20.0).sin() * 100.0 + 128.0) as u8);
         i += 1;
     }
     out.truncate(n);
@@ -196,7 +196,8 @@ fn compression_levels_compared() {
         "",
         (0..=9)
             .map(|l| format!("{:>8}", format!("L{l}")))
-            .collect::<String>()
+            .collect::<Vec<_>>()
+            .concat()
     );
     for (name, data) in &sets {
         let sizes: Vec<usize> = (0..=9)
@@ -204,7 +205,11 @@ fn compression_levels_compared() {
             .collect();
         eprintln!(
             "{name:<8} {}",
-            sizes.iter().map(|s| format!("{s:>8}")).collect::<String>()
+            sizes
+                .iter()
+                .map(|s| format!("{s:>8}"))
+                .collect::<Vec<_>>()
+                .concat()
         );
         // Stored: the data plus 5 bytes per 65535-byte block, header, trailer.
         assert_eq!(sizes[0], data.len() + 5 * data.len().div_ceil(65535) + 6);
@@ -232,7 +237,7 @@ struct Bw {
 }
 impl Bw {
     fn bits(&mut self, v: u32, n: u32) -> &mut Self {
-        self.acc |= (v as u64) << self.n;
+        self.acc |= u64::from(v) << self.n;
         self.n += n;
         while self.n >= 8 {
             self.out.push(self.acc as u8);
@@ -264,7 +269,7 @@ impl Bw {
         }
     }
     fn stored(&mut self, last: bool, data: &[u8]) -> &mut Self {
-        self.bits(last as u32, 1).bits(0, 2).align();
+        self.bits(u32::from(last), 1).bits(0, 2).align();
         let n = data.len() as u32;
         self.bits(n, 16).bits(!n & 0xFFFF, 16);
         self.out.extend_from_slice(data);
@@ -282,7 +287,7 @@ fn hand_built_edge_cases() {
     let s = Bw::default()
         .bits(1, 1)
         .bits(1, 2)
-        .fixed(b'a' as u32)
+        .fixed(u32::from(b'a'))
         .fixed(285)
         .code(0, 5)
         .fixed(256)
@@ -328,7 +333,7 @@ fn hand_built_edge_cases() {
     w.bits(0, 1).bits(2, 2).bits(0, 5).bits(0, 5).bits(14, 4);
     // HCLEN order 16 17 18 0 8 7 9 6 10 5 11 4 12 3 13 2 14 1.
     for s in [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1] {
-        w.bits(if s == 18 || s == 1 { 1 } else { 0 }, 3);
+        w.bits(u32::from(s == 18 || s == 1), 3);
     }
     // Lengths: 1, 255 zeros (18: 138 then 117), 1 (symbol 256), 1 (dist 0).
     w.code(0, 1)
@@ -339,7 +344,7 @@ fn hand_built_edge_cases() {
         .code(0, 1)
         .code(0, 1);
     w.code(1, 1); // end of block (symbol 256 has code 1)
-    w.bits(1, 1).bits(1, 2).fixed(b'Z' as u32).fixed(256);
+    w.bits(1, 1).bits(1, 2).fixed(u32::from(b'Z')).fixed(256);
     let mut s = w.done();
     let len = s.len();
     s.extend_from_slice(b"trailing garbage");
@@ -370,7 +375,7 @@ fn malformed_streams_are_rejected() {
     assert!(bad(&Bw::default()
         .bits(1, 1)
         .bits(1, 2)
-        .fixed(b'a' as u32)
+        .fixed(u32::from(b'a'))
         .fixed(257)
         .code(1, 5)
         .fixed(256)
@@ -379,14 +384,14 @@ fn malformed_streams_are_rejected() {
     assert!(bad(&Bw::default()
         .bits(1, 1)
         .bits(1, 2)
-        .fixed(b'a' as u32)
+        .fixed(u32::from(b'a'))
         .fixed(286)
         .code(0, 5)
         .done()));
     assert!(bad(&Bw::default()
         .bits(1, 1)
         .bits(1, 2)
-        .fixed(b'a' as u32)
+        .fixed(u32::from(b'a'))
         .fixed(257)
         .code(30, 5)
         .done()));

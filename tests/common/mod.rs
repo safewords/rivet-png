@@ -23,10 +23,10 @@ fn primes(n: usize) -> Vec<u32> {
 /// primes) rather than typed in.
 pub fn sha256(data: &[u8]) -> [u8; 32] {
     let pr = primes(64);
-    let k: Vec<u32> = pr.iter().map(|&p| frac_bits((p as f64).cbrt())).collect();
+    let k: Vec<u32> = pr.iter().map(|&p| frac_bits(f64::from(p).cbrt())).collect();
     let mut h: Vec<u32> = pr[..8]
         .iter()
-        .map(|&p| frac_bits((p as f64).sqrt()))
+        .map(|&p| frac_bits(f64::from(p).sqrt()))
         .collect();
     let mut msg = data.to_vec();
     msg.push(0x80);
@@ -79,7 +79,10 @@ pub fn sha256(data: &[u8]) -> [u8; 32] {
 }
 
 pub fn hex(b: &[u8]) -> String {
-    b.iter().map(|x| format!("{x:02x}")).collect()
+    b.iter()
+        .map(|x| format!("{x:02x}"))
+        .collect::<Vec<_>>()
+        .concat()
 }
 
 /// xorshift64*.

@@ -1,4 +1,4 @@
-//! PngSuite (Willem van Schaik, 2017-07-19 release), as data: every valid
+//! `PngSuite` (Willem van Schaik, 2017-07-19 release), as data: every valid
 //! image decodes to what the suite's documented structure says it holds,
 //! every x*.png is rejected. Source and SHA-256 of each file:
 //! tests/pngsuite/SHA256SUMS.
@@ -323,7 +323,7 @@ fn metadata_matches_the_suite_descriptions() {
     // Exif: a TIFF header, big-endian.
     assert_eq!(&m("exif2c08").exif.as_ref().unwrap()[..4], b"MM\0*");
     // Text: none; six tEXt; tEXt and zTXt; iTXt in five languages.
-    assert!(m("ct0n0g04").text.is_empty());
+    assert_eq!(m("ct0n0g04").text, [] as [rpng::Text; 0]);
     assert_eq!(m("ct1n0g04").text.len(), 6);
     assert!(m("ct1n0g04").text.iter().all(|t| t.kind == TextKind::Plain));
     assert_eq!(m("ct1n0g04").text[0].keyword, "Title");
@@ -364,7 +364,7 @@ fn transparency_and_significant_bits() {
     let d = decoded();
     let alphas = |n: &str| {
         let mut a: Vec<u16> = d[n].image.to_rgba16().chunks(4).map(|p| p[3]).collect();
-        a.sort();
+        a.sort_unstable();
         a.dedup();
         a
     };
@@ -400,7 +400,7 @@ fn transparency_and_significant_bits() {
         for y in 0..i.height {
             for x in 0..i.width {
                 for c in 0..3 {
-                    let v = i.sample(x, y, c) as u32;
+                    let v = u32::from(i.sample(x, y, c));
                     let s = v >> (depth - sig);
                     let mut r = 0u32;
                     let mut filled = 0;
@@ -409,7 +409,8 @@ fn transparency_and_significant_bits() {
                         filled += sig;
                     }
                     let replicated = r >> (filled - depth);
-                    let multiplied = ((s as u64 * ((1u64 << depth) - 1) * 2 + ((1u64 << sig) - 1))
+                    let multiplied = ((u64::from(s) * ((1u64 << depth) - 1) * 2
+                        + ((1u64 << sig) - 1))
                         / (2 * ((1u64 << sig) - 1))) as u32;
                     assert!(
                         v == replicated || v == multiplied,
@@ -459,19 +460,19 @@ fn uncompressed_file_matches_a_minimal_independent_decode() {
     for y in 0..h {
         let f = raw[y * (stride + 1)];
         for x in 0..stride {
-            let v = raw[y * (stride + 1) + 1 + x] as i32;
+            let v = i32::from(raw[y * (stride + 1) + 1 + x]);
             let a = if x >= bpp {
-                img[y * stride + x - bpp] as i32
+                i32::from(img[y * stride + x - bpp])
             } else {
                 0
             };
             let b = if y > 0 {
-                img[(y - 1) * stride + x] as i32
+                i32::from(img[(y - 1) * stride + x])
             } else {
                 0
             };
             let c = if x >= bpp && y > 0 {
-                img[(y - 1) * stride + x - bpp] as i32
+                i32::from(img[(y - 1) * stride + x - bpp])
             } else {
                 0
             };
