@@ -32,7 +32,7 @@ impl<'a> Bits<'a> {
         while self.count <= 56 {
             match self.data.get(self.pos) {
                 Some(&b) => {
-                    self.buf |= (b as u64) << self.count;
+                    self.buf |= u64::from(b) << self.count;
                     self.pos += 1;
                     self.count += 8;
                 }
@@ -172,6 +172,7 @@ impl Default for Inflater {
 
 impl Inflater {
     /// No output limit; Adler-32 checked.
+    #[must_use]
     pub fn new() -> Self {
         Inflater {
             limit: usize::MAX,
@@ -182,24 +183,33 @@ impl Inflater {
 
     /// Fails with [`Error::Limit`] rather than produce more than `limit`
     /// bytes.
+    #[must_use]
     pub fn limit(mut self, limit: usize) -> Self {
         self.limit = limit;
         self
     }
 
     /// Whether a zlib stream's Adler-32 trailer is checked (default true).
+    #[must_use]
     pub fn check_adler(mut self, check: bool) -> Self {
         self.check_adler = check;
         self
     }
 
     /// The expected output size, to allocate once.
+    #[must_use]
     pub fn size_hint(mut self, bytes: usize) -> Self {
         self.size_hint = bytes;
         self
     }
 
     /// Decompresses a raw DEFLATE stream from the start of `input`.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Truncated`] or [`Error::Invalid`] for a stream that is cut
+    /// short or malformed, [`Error::Limit`] for one that holds more than the
+    /// output limit.
     pub fn inflate(&self, input: &[u8]) -> Result<Inflated, Error> {
         let mut out = Vec::with_capacity(self.size_hint.min(self.limit).min(1 << 28));
         let mut br = Bits::new(input);
@@ -212,6 +222,12 @@ impl Inflater {
     }
 
     /// Decompresses a zlib stream (RFC 1950) from the start of `input`.
+    ///
+    /// # Errors
+    ///
+    /// As [`inflate`](Self::inflate), and [`Error::Dictionary`] for a stream
+    /// that needs a preset dictionary, [`Error::Checksum`] if the Adler-32 is
+    /// checked and does not match.
     pub fn zlib(&self, input: &[u8]) -> Result<Inflated, Error> {
         if input.len() < 2 {
             return Err(Error::Truncated);
@@ -223,7 +239,7 @@ impl Inflater {
         if cmf >> 4 > 7 {
             return Err(Error::Invalid("zlib window size above 32 KiB"));
         }
-        if !((cmf as u16) << 8 | flg as u16).is_multiple_of(31) {
+        if !(u16::from(cmf) << 8 | u16::from(flg)).is_multiple_of(31) {
             return Err(Error::Invalid("zlib header check bits are wrong"));
         }
         if flg & 0x20 != 0 {
@@ -252,12 +268,23 @@ impl Inflater {
 
 /// Decompresses a raw DEFLATE stream (RFC 1951). Bytes after the final
 /// block are ignored.
+///
+/// # Errors
+///
+/// [`Error::Truncated`] or [`Error::Invalid`] for a stream that is cut short
+/// or malformed.
 pub fn inflate(input: &[u8]) -> Result<Vec<u8>, Error> {
     Inflater::new().inflate(input).map(|r| r.data)
 }
 
 /// Decompresses a zlib stream (RFC 1950), checking its Adler-32. Bytes after
 /// the trailer are ignored.
+///
+/// # Errors
+///
+/// [`Error::Truncated`] or [`Error::Invalid`] for a stream that is cut short
+/// or malformed, [`Error::Dictionary`] for one that needs a preset
+/// dictionary, [`Error::Checksum`] if the Adler-32 does not match.
 pub fn zlib_decompress(input: &[u8]) -> Result<Vec<u8>, Error> {
     Inflater::new().zlib(input).map(|r| r.data)
 }
@@ -410,7 +437,7 @@ fn codes_local(
         if li >= 29 {
             return Err(Error::Invalid("length symbol 286 or 287"));
         }
-        let le = LENGTH_EXTRA[li] as u32;
+        let le = u32::from(LENGTH_EXTRA[li]);
         let len = LENGTH_BASE[li] as usize + (br.buf & ((1 << le) - 1)) as usize;
         br.skip(le);
         let (di, l) = dist.decode(br.buf as u32 & 0x7FFF)?;
@@ -419,7 +446,7 @@ fn codes_local(
         if di >= 30 {
             return Err(Error::Invalid("distance symbol 30 or 31"));
         }
-        let de = DIST_EXTRA[di] as u32;
+        let de = u32::from(DIST_EXTRA[di]);
         let d = DIST_BASE[di] as usize + (br.buf & ((1 << de) - 1)) as usize;
         br.skip(de);
         copy_match(out, d, len, limit)?;
@@ -450,12 +477,12 @@ fn codes_one(
     if li >= 29 {
         return Err(Error::Invalid("length symbol 286 or 287"));
     }
-    let len = LENGTH_BASE[li] as usize + br.bits(LENGTH_EXTRA[li] as u32)? as usize;
+    let len = LENGTH_BASE[li] as usize + br.bits(u32::from(LENGTH_EXTRA[li]))? as usize;
     let di = br.symbol(dist)? as usize;
     if di >= 30 {
         return Err(Error::Invalid("distance symbol 30 or 31"));
     }
-    let d = DIST_BASE[di] as usize + br.bits(DIST_EXTRA[di] as u32)? as usize;
+    let d = DIST_BASE[di] as usize + br.bits(u32::from(DIST_EXTRA[di]))? as usize;
     copy_match(out, d, len, limit)?;
     Ok(true)
 }

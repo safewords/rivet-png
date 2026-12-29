@@ -4,7 +4,11 @@ use crate::deflate::{self, Crc32, Inflater};
 use crate::error::{Error, Result, invalid};
 use crate::filter::{Filter, unfilter};
 use crate::interlace::{pass_size, scatter};
-use crate::types::*;
+use crate::types::{
+    Animation, Background, BlendOp, Chromaticities, Cicp, ColorType, ContentLightLevel, DisposeOp,
+    Frame, FrameControl, IccProfile, Image, MasteringDisplay, Metadata, PhysicalDimensions, Text,
+    TextKind, Time, Transparency, UnknownChunk, row_bytes,
+};
 
 /// The eight-byte PNG signature.
 pub const SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
@@ -58,11 +62,23 @@ impl Default for Decoder {
 
 /// Decodes a PNG or APNG with the default settings: CRCs and Adler-32
 /// checked, at most 2^28 pixels per image, frames decoded.
+///
+/// # Errors
+///
+/// [`Error::Invalid`] or [`Error::Deflate`] for a malformed file,
+/// [`Error::Unsupported`] for a PNG feature this crate does not implement,
+/// [`Error::Limit`] for an image of more than 2^28 pixels.
 pub fn decode(bytes: &[u8]) -> Result<Png> {
     Decoder::new().decode(bytes)
 }
 
 /// Reads only the signature and IHDR.
+///
+/// # Errors
+///
+/// [`Error::Invalid`] if the signature or the IHDR chunk is missing or
+/// malformed, [`Error::Unsupported`] for a compression or filter method other
+/// than 0.
 pub fn read_header(bytes: &[u8]) -> Result<Header> {
     if bytes.len() < 8 || bytes[..8] != SIGNATURE {
         return Err(invalid("not a PNG signature"));
@@ -102,26 +118,23 @@ impl<'a> Chunks<'a> {
         }
         let kind = [head[4], head[5], head[6], head[7]];
         if !kind.iter().all(|c| c.is_ascii_alphabetic()) {
-            return Err(invalid(format!(
-                "chunk type {:?} is not four letters",
-                kind
-            )));
+            return Err(invalid(format!("chunk type {kind:?} is not four letters")));
         }
         let start = self.pos + 8;
         let end = start + len as usize;
         let data = b
             .get(start..end)
-            .ok_or_else(|| invalid(format!("truncated {} chunk", name(&kind))))?;
+            .ok_or_else(|| invalid(format!("truncated {} chunk", name(kind))))?;
         let crc = b
             .get(end..end + 4)
-            .ok_or_else(|| invalid(format!("truncated {} chunk", name(&kind))))?;
+            .ok_or_else(|| invalid(format!("truncated {} chunk", name(kind))))?;
         if self.check_crc {
             let stored = u32::from_be_bytes([crc[0], crc[1], crc[2], crc[3]]);
             let mut c = Crc32::new();
             c.update(&kind);
             c.update(data);
             if c.finish() != stored {
-                return Err(invalid(format!("{} chunk CRC mismatch", name(&kind))));
+                return Err(invalid(format!("{} chunk CRC mismatch", name(kind))));
             }
         }
         self.pos = end + 4;
@@ -129,8 +142,8 @@ impl<'a> Chunks<'a> {
     }
 }
 
-fn name(kind: &[u8; 4]) -> String {
-    String::from_utf8_lossy(kind).into_owned()
+fn name(kind: [u8; 4]) -> String {
+    String::from_utf8_lossy(&kind).into_owned()
 }
 
 fn be32(d: &[u8], at: usize) -> u32 {
@@ -194,6 +207,7 @@ struct PendingFrame {
 
 impl Decoder {
     /// CRCs checked, 2^28 pixels at most, frames decoded.
+    #[must_use]
     pub fn new() -> Self {
         Decoder {
             check_crc: true,
@@ -203,12 +217,14 @@ impl Decoder {
     }
 
     /// Whether chunk CRCs and the zlib Adler-32 are checked (default true).
+    #[must_use]
     pub fn check_crc(mut self, check: bool) -> Self {
         self.check_crc = check;
         self
     }
 
     /// The most pixels an image (or frame) may have (default 2^28).
+    #[must_use]
     pub fn max_pixels(mut self, max: u64) -> Self {
         self.max_pixels = max;
         self
@@ -216,12 +232,20 @@ impl Decoder {
 
     /// Whether APNG frames are decoded (default true); when not, the
     /// animation chunks are skipped.
+    #[must_use]
     pub fn animation(mut self, decode: bool) -> Self {
         self.animation = decode;
         self
     }
 
     /// Decodes `bytes`.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Invalid`] or [`Error::Deflate`] for a malformed file,
+    /// [`Error::Unsupported`] for a PNG feature this crate does not
+    /// implement, [`Error::Limit`] for an image of more than
+    /// [`max_pixels`](Self::max_pixels).
     pub fn decode(&self, bytes: &[u8]) -> Result<Png> {
         if bytes.len() < 8 || bytes[..8] != SIGNATURE {
             return Err(invalid("not a PNG signature"));
@@ -236,7 +260,7 @@ impl Decoder {
             return Err(invalid("the first chunk is not IHDR"));
         }
         let header = parse_ihdr(first.data)?;
-        let pixels = header.width as u64 * header.height as u64;
+        let pixels = u64::from(header.width) * u64::from(header.height);
         if pixels > self.max_pixels {
             return Err(Error::Limit(format!(
                 "{}x{} pixels",
@@ -379,7 +403,7 @@ impl Decoder {
                         transfer_function: d[1],
                         matrix_coefficients: d[2],
                         full_range: d[3] != 0,
-                    })
+                    });
                 }
                 b"mDCV" if d.len() == 24 => {
                     let p = |i: usize| (be16(d, 4 * i), be16(d, 4 * i + 2));
@@ -394,7 +418,7 @@ impl Decoder {
                     meta.content_light_level = Some(ContentLightLevel {
                         max_cll: be32(d, 0),
                         max_fall: be32(d, 4),
-                    })
+                    });
                 }
                 b"sBIT" => {
                     let n = if ct == ColorType::Indexed {
@@ -423,7 +447,7 @@ impl Decoder {
                         x: be32(d, 0),
                         y: be32(d, 4),
                         metre: d[8] == 1,
-                    })
+                    });
                 }
                 b"tIME" if d.len() == 7 => {
                     meta.time = Some(Time {
@@ -433,18 +457,18 @@ impl Decoder {
                         hour: d[4],
                         minute: d[5],
                         second: d[6],
-                    })
+                    });
                 }
                 b"eXIf" => meta.exif = Some(d.to_vec()),
                 b"tEXt" | b"zTXt" | b"iTXt" => {
-                    if let Some(t) = parse_text(&c.kind, d) {
+                    if let Some(t) = parse_text(c.kind, d) {
                         meta.text.push(t);
                     }
                 }
                 k if k[0].is_ascii_uppercase() && !matches!(k, b"acTL" | b"fcTL" | b"fdAT") => {
                     return Err(Error::Unsupported(format!(
                         "unknown critical chunk {}",
-                        name(k)
+                        name(*k)
                     )));
                 }
                 b"acTL" | b"fcTL" | b"fdAT" => {}
@@ -478,7 +502,8 @@ impl Decoder {
                 ));
             }
             if anim_err.is_none() {
-                match self.decode_frames(&frames, &image, &header, &palette, &trns) {
+                match self.decode_frames(&frames, &image, &header, palette.as_ref(), trns.as_ref())
+                {
                     Ok(out) => {
                         animation = Some(Animation {
                             num_plays,
@@ -486,7 +511,7 @@ impl Decoder {
                                 .first()
                                 .is_some_and(|f| f.is_default),
                             frames: out,
-                        })
+                        });
                     }
                     Err(e) => anim_err = Some(e.to_string()),
                 }
@@ -508,8 +533,8 @@ impl Decoder {
         frames: &[PendingFrame],
         default: &Image,
         header: &Header,
-        palette: &Option<Vec<[u8; 3]>>,
-        trns: &Option<Transparency>,
+        palette: Option<&Vec<[u8; 3]>>,
+        trns: Option<&Transparency>,
     ) -> Result<Vec<Frame>> {
         let mut out = Vec::with_capacity(frames.len());
         for f in frames {
@@ -524,8 +549,8 @@ impl Decoder {
                     f.control.width,
                     f.control.height,
                     header,
-                    palette.clone(),
-                    trns.clone(),
+                    palette.cloned(),
+                    trns.cloned(),
                 )?
             };
             out.push(Frame {
@@ -546,7 +571,7 @@ impl Decoder {
         palette: Option<Vec<[u8; 3]>>,
         transparency: Option<Transparency>,
     ) -> Result<Image> {
-        if width as u64 * height as u64 > self.max_pixels {
+        if u64::from(width) * u64::from(height) > self.max_pixels {
             return Err(Error::Limit(format!("{width}x{height} pixels")));
         }
         let (ct, depth) = (header.color_type, header.bit_depth);
@@ -693,8 +718,8 @@ fn parse_fctl(
     };
     if control.width == 0
         || control.height == 0
-        || control.x_offset as u64 + control.width as u64 > h.width as u64
-        || control.y_offset as u64 + control.height as u64 > h.height as u64
+        || u64::from(control.x_offset) + u64::from(control.width) > u64::from(h.width)
+        || u64::from(control.y_offset) + u64::from(control.height) > u64::from(h.height)
     {
         return Err("an fcTL frame outside the canvas".into());
     }
@@ -717,11 +742,11 @@ fn inflate_text(d: &[u8]) -> Option<Vec<u8>> {
     Inflater::new().limit(64 << 20).zlib(d).ok().map(|r| r.data)
 }
 
-fn parse_text(kind: &[u8; 4], d: &[u8]) -> Option<Text> {
+fn parse_text(kind: [u8; 4], d: &[u8]) -> Option<Text> {
     let nul = d.iter().position(|&c| c == 0)?;
     let kw = keyword(&d[..nul])?;
     let rest = &d[nul + 1..];
-    match kind {
+    match &kind {
         b"tEXt" => Some(Text {
             keyword: kw,
             text: latin1(rest),
@@ -800,10 +825,11 @@ pub struct ComposedFrame {
 
 impl ComposedFrame {
     /// The canvas as 8-bit RGBA, rounded.
+    #[must_use]
     pub fn to_rgba8(&self) -> Vec<u8> {
         self.rgba16
             .iter()
-            .map(|&v| ((v as u32 * 255 + 32895) >> 16) as u8)
+            .map(|&v| ((u32::from(v) * 255 + 32895) >> 16) as u8)
             .collect()
     }
 }
@@ -813,6 +839,7 @@ impl Animation {
     /// operation and then, before the next frame, its dispose operation
     /// (APNG: the canvas starts fully transparent black; a first frame's
     /// "previous" disposal is treated as "background").
+    #[must_use]
     pub fn compose(&self, width: u32, height: u32) -> Vec<ComposedFrame> {
         let (cw, ch) = (width as usize, height as usize);
         let mut canvas = vec![0u16; cw * ch * 4];
@@ -868,10 +895,11 @@ impl Animation {
                     }
                 }
                 DisposeOp::Previous => {
-                    let s = saved.unwrap();
-                    for (j, y) in (fy..fy + fh).enumerate() {
-                        canvas[(y * cw + fx) * 4..(y * cw + fx + fw) * 4]
-                            .copy_from_slice(&s[j * fw * 4..(j + 1) * fw * 4]);
+                    if let Some(s) = saved {
+                        for (j, y) in (fy..fy + fh).enumerate() {
+                            canvas[(y * cw + fx) * 4..(y * cw + fx + fw) * 4]
+                                .copy_from_slice(&s[j * fw * 4..(j + 1) * fw * 4]);
+                        }
                     }
                 }
             }
@@ -882,7 +910,7 @@ impl Animation {
 
 /// `s` over `d`, both straight (non-premultiplied) 16-bit RGBA.
 fn over(s: &[u16], d: &mut [u16]) {
-    let sa = s[3] as f64 / 65535.0;
+    let sa = f64::from(s[3]) / 65535.0;
     if s[3] == 65535 {
         d.copy_from_slice(s);
         return;
@@ -890,10 +918,10 @@ fn over(s: &[u16], d: &mut [u16]) {
     if s[3] == 0 {
         return;
     }
-    let da = d[3] as f64 / 65535.0;
+    let da = f64::from(d[3]) / 65535.0;
     let oa = sa + da * (1.0 - sa);
     for k in 0..3 {
-        let v = (s[k] as f64 * sa + d[k] as f64 * da * (1.0 - sa)) / oa;
+        let v = (f64::from(s[k]) * sa + f64::from(d[k]) * da * (1.0 - sa)) / oa;
         d[k] = v.round().clamp(0.0, 65535.0) as u16;
     }
     d[3] = (oa * 65535.0).round() as u16;

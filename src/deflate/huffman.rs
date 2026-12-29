@@ -18,7 +18,7 @@ const FAST_BITS: u32 = 10;
 /// are consecutive integers, starting where the previous length's codes
 /// ended, doubled.
 pub struct Decoder {
-    /// `symbol << 4 | length`, or 0 where no code of <= FAST_BITS bits fits.
+    /// `symbol << 4 | length`, or 0 where no code of <= `FAST_BITS` bits fits.
     fast: Vec<u16>,
     counts: [u16; MAX_BITS + 1],
     /// Symbols ordered by (length, symbol value).
@@ -38,7 +38,7 @@ impl Decoder {
         let mut left: i32 = 1;
         for &c in &counts[1..] {
             left <<= 1;
-            left -= c as i32;
+            left -= i32::from(c);
             if left < 0 {
                 return Err(Error::Invalid("over-subscribed Huffman code"));
             }
@@ -87,7 +87,7 @@ impl Decoder {
     pub fn decode(&self, bits: u32) -> Result<(u16, u32), Error> {
         let e = self.fast[(bits & ((1 << FAST_BITS) - 1)) as usize];
         if e != 0 {
-            return Ok((e >> 4, (e & 15) as u32));
+            return Ok((e >> 4, u32::from(e & 15)));
         }
         self.decode_slow(bits)
     }
@@ -98,7 +98,7 @@ impl Decoder {
         let mut index: i32 = 0;
         for len in 1..=MAX_BITS {
             code |= ((bits >> (len - 1)) & 1) as i32;
-            let count = self.counts[len] as i32;
+            let count = i32::from(self.counts[len]);
             if code - first < count {
                 return Ok((self.symbols[(index + code - first) as usize], len as u32));
             }
@@ -141,7 +141,7 @@ pub fn codes(lengths: &[u8]) -> Vec<u16> {
             } else {
                 let c = next[l as usize];
                 next[l as usize] += 1;
-                reverse(c, l as u32) as u16
+                reverse(c, u32::from(l)) as u16
             }
         })
         .collect()
@@ -152,12 +152,20 @@ pub fn codes(lengths: &[u8]) -> Vec<u16> {
 /// fewer than two do, symbols are added so that the code is complete (a
 /// lone code is given one bit, as RFC 1951 asks, and a partner).
 pub fn lengths(freqs: &[u32], limit: usize) -> Vec<u8> {
+    // An item is a leaf (index into `leaves`) or a package of two items of
+    // the previous (deeper) list.
+    #[derive(Clone, Copy)]
+    enum Item {
+        Leaf(usize),
+        Pack(usize, usize),
+    }
+
     let mut out = vec![0u8; freqs.len()];
     let mut leaves: Vec<(u64, usize)> = freqs
         .iter()
         .enumerate()
         .filter(|&(_, &f)| f > 0)
-        .map(|(s, &f)| (f as u64, s))
+        .map(|(s, &f)| (u64::from(f), s))
         .collect();
     // Pad to two symbols so every tree has a root with two children.
     let mut s = 0;
@@ -174,17 +182,10 @@ pub fn lengths(freqs: &[u32], limit: usize) -> Vec<u8> {
         }
         return out;
     }
-    leaves.sort();
+    leaves.sort_unstable();
     let n = leaves.len();
     debug_assert!(n <= 1 << limit);
 
-    // An item is a leaf (index into `leaves`) or a package of two items of
-    // the previous (deeper) list.
-    #[derive(Clone, Copy)]
-    enum Item {
-        Leaf(usize),
-        Pack(usize, usize),
-    }
     let mut levels: Vec<Vec<(u64, Item)>> = Vec::with_capacity(limit);
     let base: Vec<(u64, Item)> = leaves
         .iter()
@@ -241,7 +242,7 @@ mod tests {
     fn kraft(l: &[u8]) -> f64 {
         l.iter()
             .filter(|&&x| x > 0)
-            .map(|&x| 0.5f64.powi(x as i32))
+            .map(|&x| 0.5f64.powi(i32::from(x)))
             .sum()
     }
 
@@ -250,7 +251,7 @@ mod tests {
         // Fibonacci weights force a deep tree; the limit caps it.
         let mut f = vec![0u32; 30];
         let (mut a, mut b) = (1u32, 1u32);
-        for x in f.iter_mut() {
+        for x in &mut f {
             *x = a;
             let c = a.saturating_add(b);
             a = b;
@@ -276,7 +277,7 @@ mod tests {
         let want = [0b010, 0b011, 0b100, 0b101, 0b110, 0b00, 0b1110, 0b1111];
         let lens = [3, 3, 3, 3, 3, 2, 4, 4];
         for i in 0..8 {
-            assert_eq!(c[i] as u32, reverse(want[i], lens[i]));
+            assert_eq!(u32::from(c[i]), reverse(want[i], lens[i]));
         }
     }
 

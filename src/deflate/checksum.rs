@@ -48,6 +48,7 @@ impl Default for Crc32 {
 
 impl Crc32 {
     /// A CRC over no bytes yet.
+    #[must_use]
     pub fn new() -> Self {
         Crc32(0xFFFF_FFFF)
     }
@@ -58,6 +59,7 @@ impl Crc32 {
     }
 
     /// The CRC of everything fed so far.
+    #[must_use]
     pub fn finish(&self) -> u32 {
         self.0 ^ 0xFFFF_FFFF
     }
@@ -78,12 +80,13 @@ fn crc_table_update(mut c: u32, data: &[u8]) -> u32 {
             ^ CRC[0][o[7] as usize];
     }
     for &b in rest {
-        c = CRC[0][((c ^ b as u32) & 0xFF) as usize] ^ (c >> 8);
+        c = CRC[0][((c ^ u32::from(b)) & 0xFF) as usize] ^ (c >> 8);
     }
     c
 }
 
 /// The CRC-32 of `data`.
+#[must_use]
 pub fn crc32(data: &[u8]) -> u32 {
     let mut c = Crc32::new();
     c.update(data);
@@ -96,6 +99,7 @@ const ADLER_MOD: u32 = 65521;
 const ADLER_RUN: usize = 5552;
 
 /// The Adler-32 of `data`, continuing from `adler` (1 for a fresh sum).
+#[must_use]
 pub fn adler32_update(adler: u32, data: &[u8]) -> u32 {
     if let Some(v) = crate::simd::adler32_update(adler, data) {
         return v;
@@ -104,7 +108,7 @@ pub fn adler32_update(adler: u32, data: &[u8]) -> u32 {
     let mut b = adler >> 16;
     for run in data.chunks(ADLER_RUN) {
         for &x in run {
-            a += x as u32;
+            a += u32::from(x);
             b += a;
         }
         a %= ADLER_MOD;
@@ -114,6 +118,7 @@ pub fn adler32_update(adler: u32, data: &[u8]) -> u32 {
 }
 
 /// The Adler-32 of `data`.
+#[must_use]
 pub fn adler32(data: &[u8]) -> u32 {
     adler32_update(1, data)
 }
@@ -132,14 +137,14 @@ mod tests {
         let big = vec![0xFFu8; 100_000];
         let mut slow = 0xFFFF_FFFFu32;
         for &b in &big {
-            slow = CRC[0][((slow ^ b as u32) & 0xFF) as usize] ^ (slow >> 8);
+            slow = CRC[0][((slow ^ u32::from(b)) & 0xFF) as usize] ^ (slow >> 8);
         }
         assert_eq!(crc32(&big), slow ^ 0xFFFF_FFFF);
         let (mut a, mut b) = (1u64, 0u64);
         for &x in &big {
-            a = (a + x as u64) % 65521;
+            a = (a + u64::from(x)) % 65521;
             b = (b + a) % 65521;
         }
-        assert_eq!(adler32(&big) as u64, (b << 16) | a);
+        assert_eq!(u64::from(adler32(&big)), (b << 16) | a);
     }
 }

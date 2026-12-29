@@ -65,6 +65,7 @@ const SEGMENT: usize = 1 << 18;
 
 /// Compresses `data` into a raw DEFLATE stream at `level` (0-9; above 9 is
 /// taken as 9).
+#[must_use]
 pub fn deflate(data: &[u8], level: u8) -> Vec<u8> {
     deflate_with(
         data,
@@ -76,6 +77,7 @@ pub fn deflate(data: &[u8], level: u8) -> Vec<u8> {
 }
 
 /// Compresses `data` into a zlib stream (RFC 1950) at `level`.
+#[must_use]
 pub fn zlib_compress(data: &[u8], level: u8) -> Vec<u8> {
     zlib_compress_with(
         data,
@@ -87,6 +89,7 @@ pub fn zlib_compress(data: &[u8], level: u8) -> Vec<u8> {
 }
 
 /// Compresses `data` into a zlib stream with `options`.
+#[must_use]
 pub fn zlib_compress_with(data: &[u8], options: &Options) -> Vec<u8> {
     // CMF: method 8, a 32 KiB window (CINFO 7). FLG: FLEVEL from the level
     // (informational, RFC 1950 §2.2), FDICT 0, FCHECK making the pair a
@@ -99,7 +102,7 @@ pub fn zlib_compress_with(data: &[u8], options: &Options) -> Vec<u8> {
         _ => 3,
     };
     let mut flg = flevel << 6;
-    flg += (31 - ((cmf as u16) << 8 | flg as u16) % 31) as u8 % 31;
+    flg += (31 - (u16::from(cmf) << 8 | u16::from(flg)) % 31) as u8 % 31;
     let mut out = vec![cmf, flg];
     out.extend_from_slice(&deflate_with(data, options));
     out.extend_from_slice(&adler32(data).to_be_bytes());
@@ -107,6 +110,7 @@ pub fn zlib_compress_with(data: &[u8], options: &Options) -> Vec<u8> {
 }
 
 /// Compresses `data` into a raw DEFLATE stream with `options`.
+#[must_use]
 pub fn deflate_with(data: &[u8], options: &Options) -> Vec<u8> {
     let level = options.level.min(9);
     let block_type = if level == 0 {
@@ -237,7 +241,7 @@ fn lz_blocks(
         blocks.push(CodedBlock {
             raw: block_start..block_end,
             last: last && last_segment,
-            bits: coded.out.len() as u64 * 8 + coded.count as u64,
+            bits: coded.out.len() as u64 * 8 + u64::from(coded.count),
             coded,
         });
         block_start = block_end;
@@ -272,7 +276,7 @@ impl BitWriter {
     #[inline]
     fn put(&mut self, value: u32, n: u32) {
         debug_assert!(n <= 32 && (n == 32 || value >> n == 0));
-        self.buf |= (value as u64) << self.count;
+        self.buf |= u64::from(value) << self.count;
         self.count += n;
         while self.count >= 8 {
             self.out.push(self.buf as u8);
@@ -303,7 +307,7 @@ impl BitWriter {
                 self.out.push(carry | (b << shift));
                 carry = b >> back;
             }
-            self.buf = carry as u64;
+            self.buf = u64::from(carry);
         }
         if other.count > 0 {
             self.put(other.buf as u32, other.count);
@@ -320,13 +324,13 @@ fn stored_cost(len: usize, pending: u32) -> u64 {
     // Per 65535-byte piece: 3 header bits padded to a byte, LEN and NLEN.
     let pieces = len.div_ceil(65535).max(1) as u64;
     let pad = (8 - (pending + 3) % 8) % 8;
-    pieces * (3 + 32) + pad as u64 + 8 * len as u64 + (pieces - 1) * 7
+    pieces * (3 + 32) + u64::from(pad) + 8 * len as u64 + (pieces - 1) * 7
 }
 
 fn write_stored(w: &mut BitWriter, data: &[u8], last: bool) {
     let mut pieces = data.chunks(65535).peekable();
     if data.is_empty() {
-        w.put(last as u32, 1);
+        w.put(u32::from(last), 1);
         w.put(0, 2);
         w.align();
         w.put(0, 16);
@@ -335,7 +339,7 @@ fn write_stored(w: &mut BitWriter, data: &[u8], last: bool) {
     }
     while let Some(piece) = pieces.next() {
         let fin = last && pieces.peek().is_none();
-        w.put(fin as u32, 1);
+        w.put(u32::from(fin), 1);
         w.put(0, 2);
         w.align();
         let n = piece.len() as u32;
@@ -395,15 +399,19 @@ impl Plan {
 
     /// The block's size in bits, header included.
     fn cost(&self, tokens: &[Token]) -> u64 {
-        let mut bits = 3u64 + self.lit_len[256] as u64;
+        let mut bits = 3u64 + u64::from(self.lit_len[256]);
         for t in tokens {
             bits += match *t {
-                Token::Lit(b) => self.lit_len[b as usize] as u64,
+                Token::Lit(b) => u64::from(self.lit_len[b as usize]),
                 Token::Match { len, dist } => {
                     let lc = length_code(len as usize);
                     let dc = dist_code(dist as usize);
-                    (self.lit_len[257 + lc] + LENGTH_EXTRA[lc] + self.dist_len[dc] + DIST_EXTRA[dc])
-                        as u64
+                    u64::from(
+                        self.lit_len[257 + lc]
+                            + LENGTH_EXTRA[lc]
+                            + self.dist_len[dc]
+                            + DIST_EXTRA[dc],
+                    )
                 }
             };
         }
@@ -477,7 +485,7 @@ impl Plan {
         );
         let mut bits = 5 + 5 + 4 + 3 * hclen as u64;
         for &(s, _) in &rle {
-            bits += cl_len[s as usize] as u64
+            bits += u64::from(cl_len[s as usize])
                 + match s {
                     16 => 2,
                     17 => 3,
@@ -508,7 +516,7 @@ struct Header {
 }
 
 fn write_huffman(w: &mut BitWriter, tokens: &[Token], plan: &Plan, last: bool) {
-    w.put(last as u32, 1);
+    w.put(u32::from(last), 1);
     if plan.dynamic {
         w.put(2, 2);
         let h = plan.header();
@@ -516,14 +524,17 @@ fn write_huffman(w: &mut BitWriter, tokens: &[Token], plan: &Plan, last: bool) {
         w.put((h.hdist - 1) as u32, 5);
         w.put((h.hclen - 4) as u32, 4);
         for &s in &CLEN_ORDER[..h.hclen] {
-            w.put(h.cl_len[s] as u32, 3);
+            w.put(u32::from(h.cl_len[s]), 3);
         }
         for &(s, extra) in &h.rle {
-            w.put(h.cl_code[s as usize] as u32, h.cl_len[s as usize] as u32);
+            w.put(
+                u32::from(h.cl_code[s as usize]),
+                u32::from(h.cl_len[s as usize]),
+            );
             match s {
-                16 => w.put(extra as u32, 2),
-                17 => w.put(extra as u32, 3),
-                18 => w.put(extra as u32, 7),
+                16 => w.put(u32::from(extra), 2),
+                17 => w.put(u32::from(extra), 3),
+                18 => w.put(u32::from(extra), 7),
                 _ => {}
             }
         }
@@ -533,23 +544,29 @@ fn write_huffman(w: &mut BitWriter, tokens: &[Token], plan: &Plan, last: bool) {
     for t in tokens {
         match *t {
             Token::Lit(b) => w.put(
-                plan.lit_code[b as usize] as u32,
-                plan.lit_len[b as usize] as u32,
+                u32::from(plan.lit_code[b as usize]),
+                u32::from(plan.lit_len[b as usize]),
             ),
             Token::Match { len, dist } => {
                 let lc = length_code(len as usize);
                 w.put(
-                    plan.lit_code[257 + lc] as u32,
-                    plan.lit_len[257 + lc] as u32,
+                    u32::from(plan.lit_code[257 + lc]),
+                    u32::from(plan.lit_len[257 + lc]),
                 );
-                w.put(len as u32 - LENGTH_BASE[lc] as u32, LENGTH_EXTRA[lc] as u32);
+                w.put(
+                    u32::from(len) - u32::from(LENGTH_BASE[lc]),
+                    u32::from(LENGTH_EXTRA[lc]),
+                );
                 let dc = dist_code(dist as usize);
-                w.put(plan.dist_code[dc] as u32, plan.dist_len[dc] as u32);
-                w.put(dist as u32 - DIST_BASE[dc] as u32, DIST_EXTRA[dc] as u32);
+                w.put(u32::from(plan.dist_code[dc]), u32::from(plan.dist_len[dc]));
+                w.put(
+                    u32::from(dist) - u32::from(DIST_BASE[dc]),
+                    u32::from(DIST_EXTRA[dc]),
+                );
             }
         }
     }
-    w.put(plan.lit_code[256] as u32, plan.lit_len[256] as u32);
+    w.put(u32::from(plan.lit_code[256]), u32::from(plan.lit_len[256]));
 }
 
 /// Match-finder settings for a level.
@@ -601,7 +618,10 @@ impl Params {
 /// a shorter, nearer one.
 #[inline]
 fn gain(len: usize, dist: usize) -> i32 {
-    8 * len as i32 - 12 - LENGTH_EXTRA[length_code(len)] as i32 - DIST_EXTRA[dist_code(dist)] as i32
+    8 * len as i32
+        - 12
+        - i32::from(LENGTH_EXTRA[length_code(len)])
+        - i32::from(DIST_EXTRA[dist_code(dist)])
 }
 
 /// The length of the common prefix of `a` and `b` (equal lengths).
@@ -659,7 +679,7 @@ impl<'a> Matcher<'a> {
     #[inline]
     fn hash(&self, p: usize) -> usize {
         let d = self.data;
-        let v = (d[p] as u32) << 16 | (d[p + 1] as u32) << 8 | d[p + 2] as u32;
+        let v = u32::from(d[p]) << 16 | u32::from(d[p + 1]) << 8 | u32::from(d[p + 2]);
         (v.wrapping_mul(0x9E37_79B1) >> (32 - HASH_BITS)) as usize
     }
 
@@ -729,12 +749,11 @@ impl<'a> Matcher<'a> {
         let n = self.end;
         while self.pos < n && tokens.len() < max {
             let p = self.pos;
-            let (len, dist) = match self.pending.take() {
-                Some(m) => m,
-                None => {
-                    self.insert_upto(p);
-                    self.find(p, self.params.chain)
-                }
+            let (len, dist) = if let Some(m) = self.pending.take() {
+                m
+            } else {
+                self.insert_upto(p);
+                self.find(p, self.params.chain)
             };
             if len < MIN_MATCH {
                 tokens.push(Token::Lit(self.data[p]));

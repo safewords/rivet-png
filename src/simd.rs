@@ -6,7 +6,7 @@
 //!   128 bits reduced through the table-driven CRC.
 //! - Adler-32 32 bytes (AVX2) or 16 bytes (NEON) at a time.
 //! - The Sub, Average and Paeth reverse filters a pixel at a time in 16-bit
-//!   lanes (SSE4.1, or NEON, which is part of the AArch64 baseline).
+//!   lanes (SSE4.1, or NEON, which is part of the `AArch64` baseline).
 //! - [`with_wide_vectors`] compiles the encoder's filter loops, which the
 //!   compiler vectorises, for AVX2.
 //!
@@ -101,7 +101,13 @@ const K128: (u64, u64) = (fold_const(128 + 64), fold_const(128));
 #[cfg(all(target_arch = "x86_64", not(feature = "force-scalar")))]
 mod x86 {
     use super::{K128, K512};
-    use std::arch::x86_64::*;
+    use std::arch::x86_64::{
+        __m128i, __m256i, _mm_clmulepi64_si128, _mm_cvtsi32_si128, _mm_cvtsi128_si64,
+        _mm_extract_epi64, _mm_loadu_si128, _mm_set_epi64x, _mm_xor_si128, _mm256_add_epi32,
+        _mm256_add_epi64, _mm256_loadu_si256, _mm256_madd_epi16, _mm256_maddubs_epi16,
+        _mm256_sad_epu8, _mm256_set1_epi16, _mm256_setr_epi8, _mm256_setzero_si256,
+        _mm256_storeu_si256,
+    };
 
     #[inline(always)]
     fn load(b: &[u8]) -> __m128i {
@@ -191,7 +197,7 @@ mod x86 {
                 let mut l = [0u32; 8];
                 // SAFETY: `l` is 32 writable bytes.
                 unsafe { _mm256_storeu_si256(l.as_mut_ptr().cast(), v) };
-                l.iter().map(|&x| x as u64).sum()
+                l.iter().map(|&x| u64::from(x)).sum()
             };
             let sum64 = |v: __m256i| -> u64 {
                 let mut l = [0u64; 4];
@@ -202,8 +208,8 @@ mod x86 {
             // va's u64 lanes hold sums in their low halves only, so summing
             // vprev as u32 lanes counts them once.
             let s = sum64(va);
-            let bb = b as u64 + n * a as u64 + 32 * sum32(vprev) + sum32(vb);
-            a = ((a as u64 + s) % 65521) as u32;
+            let bb = u64::from(b) + n * u64::from(a) + 32 * sum32(vprev) + sum32(vb);
+            a = ((u64::from(a) + s) % 65521) as u32;
             b = (bb % 65521) as u32;
         }
         super::adler_tail(a, b, tail)
@@ -213,7 +219,12 @@ mod x86 {
 #[cfg(all(target_arch = "aarch64", not(feature = "force-scalar")))]
 mod arm {
     use super::{K128, K512};
-    use std::arch::aarch64::*;
+    use std::arch::aarch64::{
+        uint8x16_t, vaddq_u32, vaddvq_u32, vdupq_n_u32, veorq_u8, vget_high_u8, vget_low_u8,
+        vgetq_lane_u64, vld1q_u8, vmull_p64, vmull_u8, vpadalq_u16, vpaddlq_u8,
+        vreinterpretq_u8_p128, vreinterpretq_u8_u32, vreinterpretq_u64_u8, vsetq_lane_u32,
+        vst1q_u8,
+    };
 
     #[inline(always)]
     fn load(b: &[u8]) -> uint8x16_t {
@@ -272,9 +283,9 @@ mod arm {
 
     #[target_feature(enable = "neon")]
     pub(super) fn adler32_neon(adler: u32, data: &[u8]) -> u32 {
+        const W: [u8; 16] = [16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1];
         let mut a = adler & 0xFFFF;
         let mut b = adler >> 16;
-        const W: [u8; 16] = [16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1];
         // SAFETY: W is 16 readable bytes.
         let w = unsafe { vld1q_u8(W.as_ptr()) };
         let (vecs, tail) = data.as_chunks::<16>();
@@ -293,9 +304,11 @@ mod arm {
                 vb = vpadalq_u16(vb, lo);
                 vb = vpadalq_u16(vb, hi);
             }
-            let bb =
-                b as u64 + n * a as u64 + 16 * vaddvq_u32(vprev) as u64 + vaddvq_u32(vb) as u64;
-            a = ((a as u64 + vaddvq_u32(va) as u64) % 65521) as u32;
+            let bb = u64::from(b)
+                + n * u64::from(a)
+                + 16 * u64::from(vaddvq_u32(vprev))
+                + u64::from(vaddvq_u32(vb));
+            a = ((u64::from(a) + u64::from(vaddvq_u32(va))) % 65521) as u32;
             b = (bb % 65521) as u32;
         }
         super::adler_tail(a, b, tail)
@@ -306,7 +319,7 @@ mod arm {
 #[allow(dead_code)]
 fn adler_tail(mut a: u32, mut b: u32, tail: &[u8]) -> u32 {
     for &x in tail {
-        a += x as u32;
+        a += u32::from(x);
         b += a;
     }
     ((b % 65521) << 16) | (a % 65521)
@@ -353,7 +366,11 @@ pub(crate) fn unfilter(kind: u8, row: &mut [u8], prev: &[u8], bpp: usize) -> boo
 /// Eight 16-bit lanes, one per byte of a pixel (of up to 8 bytes).
 #[cfg(all(target_arch = "x86_64", not(feature = "force-scalar")))]
 mod lanes {
-    use std::arch::x86_64::*;
+    use std::arch::x86_64::{
+        __m128i, _mm_abs_epi16, _mm_add_epi16, _mm_and_si128, _mm_blendv_epi8, _mm_cmpgt_epi16,
+        _mm_cvtsi64_si128, _mm_cvtsi128_si64, _mm_or_si128, _mm_packus_epi16, _mm_set1_epi16,
+        _mm_setzero_si128, _mm_srli_epi16, _mm_sub_epi16, _mm_unpacklo_epi8,
+    };
     #[derive(Clone, Copy)]
     pub(super) struct V(__m128i);
     #[inline]
@@ -406,7 +423,11 @@ mod lanes {
 
 #[cfg(all(target_arch = "aarch64", not(feature = "force-scalar")))]
 mod lanes {
-    use std::arch::aarch64::*;
+    use std::arch::aarch64::{
+        int16x8_t, vabsq_s16, vaddq_s16, vandq_s16, vbslq_s16, vcgtq_s16, vcreate_u8, vdupq_n_s16,
+        vget_lane_u64, vmovl_u8, vmovn_u16, vorrq_u16, vreinterpret_u64_u8, vreinterpretq_s16_u16,
+        vreinterpretq_u16_s16, vshrq_n_s16, vsubq_s16,
+    };
     #[derive(Clone, Copy)]
     pub(super) struct V(int16x8_t);
     #[inline]
@@ -462,8 +483,8 @@ mod lanes {
 #[cfg_attr(target_arch = "x86_64", target_feature(enable = "sse4.1"))]
 #[cfg_attr(target_arch = "aarch64", target_feature(enable = "neon"))]
 fn pixels<const F: u8, const BPP: usize>(row: &mut [u8], prev: &[u8]) {
+    use lanes::{add, avg, bytes, load8, paeth, zero};
     let bpp = BPP;
-    use lanes::*;
     let n = row.len();
     let mut a = zero();
     let mut c = zero();
@@ -508,7 +529,7 @@ mod tests {
     fn crc_bitwise(data: &[u8]) -> u32 {
         let mut c = 0xFFFF_FFFFu32;
         for &b in data {
-            c ^= b as u32;
+            c ^= u32::from(b);
             for _ in 0..8 {
                 c = if c & 1 != 0 {
                     0xEDB8_8320 ^ (c >> 1)
@@ -523,7 +544,7 @@ mod tests {
     fn adler_naive(data: &[u8]) -> u32 {
         let (mut a, mut b) = (1u64, 0u64);
         for &x in data {
-            a = (a + x as u64) % 65521;
+            a = (a + u64::from(x)) % 65521;
             b = (b + a) % 65521;
         }
         ((b << 16) | a) as u32

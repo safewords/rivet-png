@@ -20,6 +20,7 @@ pub enum ColorType {
 
 impl ColorType {
     /// The IHDR code.
+    #[must_use]
     pub fn code(self) -> u8 {
         match self {
             ColorType::Grayscale => 0,
@@ -31,6 +32,7 @@ impl ColorType {
     }
 
     /// The colour type with IHDR code `code`.
+    #[must_use]
     pub fn from_code(code: u8) -> Option<ColorType> {
         Some(match code {
             0 => ColorType::Grayscale,
@@ -43,6 +45,7 @@ impl ColorType {
     }
 
     /// Samples per pixel.
+    #[must_use]
     pub fn channels(self) -> usize {
         match self {
             ColorType::Grayscale | ColorType::Indexed => 1,
@@ -54,6 +57,7 @@ impl ColorType {
 
     /// Whether PNG allows this colour type at `bit_depth` (PNG §11.2.2,
     /// table 11.1).
+    #[must_use]
     pub fn allows(self, bit_depth: u8) -> bool {
         match self {
             ColorType::Grayscale => matches!(bit_depth, 1 | 2 | 4 | 8 | 16),
@@ -105,6 +109,11 @@ pub struct Image {
 impl Image {
     /// An image with no palette and no transparency; checks the size of
     /// `data` and the colour type / depth combination.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Config`](crate::Error::Config) if
+    /// [`validate`](Self::validate) refuses the image.
     pub fn new(
         width: u32,
         height: u32,
@@ -126,22 +135,35 @@ impl Image {
     }
 
     /// An 8-bit RGBA image from `width * height * 4` bytes.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Config`](crate::Error::Config) if a side is 0 or above 2^31 -
+    /// 1, or `rgba` is not `width * height * 4` bytes.
     pub fn from_rgba8(width: u32, height: u32, rgba: Vec<u8>) -> Result<Image> {
         Image::new(width, height, ColorType::Rgba, 8, rgba)
     }
 
     /// Bits per pixel.
+    #[must_use]
     pub fn bits_per_pixel(&self) -> usize {
         self.color_type.channels() * self.bit_depth as usize
     }
 
     /// Bytes per row of `data`.
+    #[must_use]
     pub fn row_bytes(&self) -> usize {
         row_bytes(self.width, self.color_type, self.bit_depth)
     }
 
     /// Checks the colour type and depth, the dimensions, `data`'s length and
     /// that an indexed image has a palette.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Config`](crate::Error::Config), naming the first of those
+    /// that is wrong, or a transparency that does not go with the colour
+    /// type.
     pub fn validate(&self) -> Result<()> {
         if !self.color_type.allows(self.bit_depth) {
             return Err(config(format!(
@@ -160,7 +182,7 @@ impl Image {
                 self.width, self.height
             )));
         }
-        let want = (self.row_bytes() as u128) * self.height as u128;
+        let want = (self.row_bytes() as u128) * u128::from(self.height);
         if self.data.len() as u128 != want {
             return Err(config(format!(
                 "{} bytes of samples, the image needs {want}",
@@ -184,8 +206,8 @@ impl Image {
             return Err(config("an indexed image without a palette"));
         }
         match (&self.transparency, self.color_type) {
-            (None, _) => {}
-            (Some(Transparency::Gray(_)), ColorType::Grayscale)
+            (None, _)
+            | (Some(Transparency::Gray(_)), ColorType::Grayscale)
             | (Some(Transparency::Rgb(..)), ColorType::Rgb) => {}
             (Some(Transparency::Palette(a)), ColorType::Indexed) => {
                 if a.len() > self.palette.as_ref().map_or(0, |p| p.len()) {
@@ -198,6 +220,7 @@ impl Image {
     }
 
     /// The sample of channel `c` of pixel (`x`, `y`) at the image's depth.
+    #[must_use]
     pub fn sample(&self, x: u32, y: u32, c: usize) -> u16 {
         let row = &self.data[y as usize * self.row_bytes()..];
         let ch = self.color_type.channels();
@@ -208,6 +231,7 @@ impl Image {
     /// `tRNS` turned into alpha, samples below 16 bits scaled to the full
     /// range by bit replication (so 8-bit `v` becomes `v * 257`). A palette
     /// index past the end of the palette reads as opaque black.
+    #[must_use]
     pub fn to_rgba16(&self) -> Vec<u16> {
         let (w, h) = (self.width as usize, self.height as usize);
         let mut out = Vec::with_capacity(w * h * 4);
@@ -246,10 +270,10 @@ impl Image {
                             _ => 255,
                         };
                         out.extend_from_slice(&[
-                            r as u16 * 257,
-                            g as u16 * 257,
-                            b as u16 * 257,
-                            a as u16 * 257,
+                            u16::from(r) * 257,
+                            u16::from(g) * 257,
+                            u16::from(b) * 257,
+                            u16::from(a) * 257,
                         ]);
                     }
                     ColorType::GrayscaleAlpha => {
@@ -272,6 +296,7 @@ impl Image {
 
     /// The image as 8-bit RGBA, four bytes per pixel, as
     /// [`to_rgba16`](Image::to_rgba16) and then rounded to eight bits.
+    #[must_use]
     pub fn to_rgba8(&self) -> Vec<u8> {
         if self.bit_depth <= 8 {
             // Exact: every value of to_rgba16 is then a multiple of 257.
@@ -282,7 +307,7 @@ impl Image {
         } else {
             self.to_rgba16()
                 .into_iter()
-                .map(|v| ((v as u32 * 255 + 32895) >> 16) as u8)
+                .map(|v| ((u32::from(v) * 255 + 32895) >> 16) as u8)
                 .collect()
         }
     }
@@ -298,11 +323,11 @@ pub(crate) fn row_bytes(width: u32, color_type: ColorType, bit_depth: u8) -> usi
 pub(crate) fn sample_at(row: &[u8], depth: u8, i: usize) -> u16 {
     match depth {
         16 => u16::from_be_bytes([row[2 * i], row[2 * i + 1]]),
-        8 => row[i] as u16,
+        8 => u16::from(row[i]),
         d => {
             let bit = i * d as usize;
             let shift = 8 - d as usize - bit % 8;
-            ((row[bit / 8] >> shift) & ((1u8 << d) - 1)) as u16
+            u16::from((row[bit / 8] >> shift) & ((1u8 << d) - 1))
         }
     }
 }
@@ -317,7 +342,7 @@ pub(crate) fn scale_to_16(v: u16, depth: u8) -> u16 {
             let mut out = 0u32;
             let mut filled = 0;
             while filled < 16 {
-                out = (out << d) | v as u32;
+                out = (out << d) | u32::from(v);
                 filled += d;
             }
             (out >> (filled - 16)) as u16
@@ -342,13 +367,13 @@ pub struct Chromaticities {
 /// `cICP`: coding-independent code points (ITU-T H.273), PNG §11.3.2.6.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Cicp {
-    /// ColourPrimaries.
+    /// `ColourPrimaries`.
     pub color_primaries: u8,
-    /// TransferCharacteristics.
+    /// `TransferCharacteristics`.
     pub transfer_function: u8,
-    /// MatrixCoefficients (PNG requires 0, RGB).
+    /// `MatrixCoefficients` (PNG requires 0, RGB).
     pub matrix_coefficients: u8,
-    /// VideoFullRangeFlag.
+    /// `VideoFullRangeFlag`.
     pub full_range: bool,
 }
 
@@ -417,6 +442,7 @@ pub struct Text {
 
 impl Text {
     /// A `tEXt` chunk.
+    #[must_use]
     pub fn plain(keyword: &str, text: &str) -> Text {
         Text {
             keyword: keyword.into(),
@@ -513,7 +539,7 @@ pub struct Metadata {
     pub unknown: Vec<UnknownChunk>,
 }
 
-/// `fcTL` dispose_op: what happens to a frame's region before the next
+/// `fcTL` `dispose_op`: what happens to a frame's region before the next
 /// frame is drawn (APNG).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum DisposeOp {
@@ -526,7 +552,7 @@ pub enum DisposeOp {
     Previous,
 }
 
-/// `fcTL` blend_op: how a frame is drawn over the canvas (APNG).
+/// `fcTL` `blend_op`: how a frame is drawn over the canvas (APNG).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum BlendOp {
     /// Replace the region, alpha included.
@@ -547,7 +573,7 @@ pub struct FrameControl {
     pub x_offset: u32,
     /// Y position on the canvas.
     pub y_offset: u32,
-    /// Delay numerator: the frame shows for delay_num / delay_den seconds.
+    /// Delay numerator: the frame shows for `delay_num` / `delay_den` seconds.
     pub delay_num: u16,
     /// Delay denominator (0 means 100).
     pub delay_den: u16,
@@ -560,6 +586,7 @@ pub struct FrameControl {
 impl FrameControl {
     /// A frame covering the whole `width` x `height` canvas, no delay,
     /// dispose none, blend source.
+    #[must_use]
     pub fn full(width: u32, height: u32) -> FrameControl {
         FrameControl {
             width,
