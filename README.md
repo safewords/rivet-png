@@ -229,6 +229,20 @@ The second run compiles the NEON paths out; both must pass unchanged.
 - Colour-space chunks are reported, not applied; converting to a display
   space is the caller's (rivet's) business.
 
+## Committing
+
+Formatting, clippy (with its pedantic lints) and the tests are checked before
+a commit, so that what is pushed has passed them. Turn the hook on once in
+each clone:
+
+```sh
+git config core.hooksPath .githooks
+```
+
+It runs the commands in [`.githooks/checks`](.githooks/checks) when a commit
+stages something they could judge, and refuses the commit at the first that
+fails.
+
 ## Provenance and licensing
 
 Written from the W3C PNG specification (third edition), RFC 1950 and
